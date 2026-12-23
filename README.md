@@ -141,3 +141,8 @@ python3 tests/test_processor.py   # and the other suites alongside it
   and sync Lambdas, the config registry, and the test suites
 * `tools/` — image conversion, provisioning, firmware publishing
 * `docs/` — photo proof, configuration reference, OTA design
+
+## License
+
+0BSD. Do whatever you want with it, credit not required. See
+`LICENSE`.
