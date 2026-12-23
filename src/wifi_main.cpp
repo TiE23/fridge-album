@@ -37,7 +37,7 @@
 #include <Fonts/FreeSansBold12pt7b.h>
 
 #define DEV_VERBOSE true
-#define FW_VERSION "1.2.1"
+#define FW_VERSION "1.2.2"
 
 SPIClass hspi(HSPI);
 
