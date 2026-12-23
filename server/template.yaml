@@ -1,0 +1,298 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Fridge Album backend - SES email in, Lambda processing, S3 album store,
+  DynamoDB album state, API Gateway sync endpoint for the fridge units.
+  Region must support SES receiving: deploy in us-west-2.
+
+Parameters:
+  AlbumAddress:
+    Type: String
+    Default: fridge@album.example.com
+    Description: The album email address (MX for its domain points at SES). Set from config at deploy time.
+  AlbumDomain:
+    Type: String
+    Default: album.example.com
+    Description: Domain identity to verify in SES for the album address. Set from config at deploy time.
+  Allowlist:
+    Type: String
+    Default: ""
+    Description: Comma-separated sender addresses allowed to add photos and run commands. Set from config at deploy time.
+  Admins:
+    Type: String
+    Default: ""
+    Description: Comma-separated admin addresses. Admins can modify or remove any photo and wipe the album; everyone else can only manage their own photos.
+  DeviceToken:
+    Type: String
+    NoEcho: true
+    Description: Shared secret the fridge units send as x-device-token.
+
+Resources:
+  AlbumBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: ProcessorInvokePermission
+    Properties:
+      BucketName: !Sub "fridge-album-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: "s3:ObjectCreated:*"
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: inbox/
+            Function: !GetAtt ProcessorFunction.Arn
+
+  AlbumBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AlbumBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowSESInboxWrite
+            Effect: Allow
+            Principal:
+              Service: ses.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${AlbumBucket.Arn}/inbox/*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  AlbumTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: fridge-album
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: N
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  ProcessorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: fridge-album-processor
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+                Resource: !Sub "arn:aws:s3:::fridge-album-${AWS::AccountId}/*"
+              - Effect: Allow
+                Action: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
+                Resource: !GetAtt AlbumTable.Arn
+              - Effect: Allow
+                Action: ["ses:SendEmail", "ses:SendRawEmail"]
+                Resource: "*"
+
+  # Code is packaged by deploy.sh into build/processor (app.py + Pillow).
+  ProcessorFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: fridge-album-processor
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: app.handler
+      Timeout: 120
+      MemorySize: 1024
+      Role: !GetAtt ProcessorRole.Arn
+      Code: build/processor
+      Environment:
+        Variables:
+          BUCKET: !Sub "fridge-album-${AWS::AccountId}"
+          TABLE: !Ref AlbumTable
+          ALBUM_ADDRESS: !Ref AlbumAddress
+          ALLOWLIST: !Ref Allowlist
+          ADMINS: !Ref Admins
+
+  ProcessorInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceArn: !Sub "arn:aws:s3:::fridge-album-${AWS::AccountId}"
+
+  SyncRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: fridge-album-sync
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject"]
+                Resource: !Sub "arn:aws:s3:::fridge-album-${AWS::AccountId}/*"
+              - Effect: Allow
+                Action: ["dynamodb:UpdateItem"]
+                Resource: !GetAtt AlbumTable.Arn
+
+  SyncFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: fridge-album-sync
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: app.handler
+      Timeout: 30
+      MemorySize: 256
+      Role: !GetAtt SyncRole.Arn
+      Code: build/sync
+      Environment:
+        Variables:
+          BUCKET: !Sub "fridge-album-${AWS::AccountId}"
+          TABLE: !Ref AlbumTable
+          DEVICE_TOKEN: !Ref DeviceToken
+
+  SyncApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: fridge-album
+      ProtocolType: HTTP
+
+  SyncIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref SyncApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt SyncFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  ManifestRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref SyncApi
+      RouteKey: "GET /manifest"
+      Target: !Sub "integrations/${SyncIntegration}"
+
+  FrameRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref SyncApi
+      RouteKey: "GET /frame/{id}"
+      Target: !Sub "integrations/${SyncIntegration}"
+
+  FirmwareRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref SyncApi
+      RouteKey: "GET /firmware/{channel}"
+      Target: !Sub "integrations/${SyncIntegration}"
+
+  CheckinRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref SyncApi
+      RouteKey: "POST /checkin"
+      Target: !Sub "integrations/${SyncIntegration}"
+
+  # Once a day the processor runs its housekeeping job (trash purge,
+  # vault slot, silent-unit alerts) when invoked with this payload.
+  DailyRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: fridge-album-daily
+      ScheduleExpression: "rate(1 day)"
+      Targets:
+        - Arn: !GetAtt ProcessorFunction.Arn
+          Id: ProcessorDaily
+          Input: '{"fridge_daily": true}'
+
+  DailyInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt DailyRule.Arn
+
+  SyncStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref SyncApi
+      StageName: $default
+      AutoDeploy: true
+
+  SyncInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SyncFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${SyncApi}/*/*"
+
+  AlbumIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: !Ref AlbumDomain
+
+  ReceiptRuleSet:
+    Type: AWS::SES::ReceiptRuleSet
+    Properties:
+      RuleSetName: fridge-album
+
+  ReceiptRule:
+    Type: AWS::SES::ReceiptRule
+    DependsOn: AlbumBucketPolicy
+    Properties:
+      RuleSetName: !Ref ReceiptRuleSet
+      Rule:
+        Name: album-mail
+        Enabled: true
+        ScanEnabled: true
+        Recipients:
+          - !Ref AlbumAddress
+        Actions:
+          - S3Action:
+              BucketName: !Ref AlbumBucket
+              ObjectKeyPrefix: inbox/
+
+Outputs:
+  BucketName:
+    Value: !Ref AlbumBucket
+  ApiEndpoint:
+    Value: !Sub "https://${SyncApi}.execute-api.${AWS::Region}.amazonaws.com"
+  AlbumAddress:
+    Value: !Ref AlbumAddress
+  MxRecordToAdd:
+    Value: !Sub "${AlbumDomain} MX 10 inbound-smtp.${AWS::Region}.amazonaws.com"
+  DkimTokenName1:
+    Value: !GetAtt AlbumIdentity.DkimDNSTokenName1
+  DkimTokenValue1:
+    Value: !GetAtt AlbumIdentity.DkimDNSTokenValue1
+  DkimTokenName2:
+    Value: !GetAtt AlbumIdentity.DkimDNSTokenName2
+  DkimTokenValue2:
+    Value: !GetAtt AlbumIdentity.DkimDNSTokenValue2
+  DkimTokenName3:
+    Value: !GetAtt AlbumIdentity.DkimDNSTokenName3
+  DkimTokenValue3:
+    Value: !GetAtt AlbumIdentity.DkimDNSTokenValue3

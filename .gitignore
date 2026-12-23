@@ -1,0 +1,9 @@
+.pio/
+.DS_Store
+.vscode/.browse.c_cpp.db*
+__pycache__/
+server/build/
+.device-token
+server/.env
+tools/wifi.local.env
+server/households.json

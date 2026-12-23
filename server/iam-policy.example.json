@@ -1,0 +1,151 @@
+{
+  "Statement": [
+    {
+      "Action": "cloudformation:*",
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:cloudformation:us-west-2:ACCOUNT_ID:stack/fridge-album/*",
+        "arn:aws:cloudformation:us-west-2:ACCOUNT_ID:changeSet/*"
+      ],
+      "Sid": "CloudFormationStack"
+    },
+    {
+      "Action": [
+        "s3:*"
+      ],
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:s3:::fridge-album-deploy-ACCOUNT_ID",
+        "arn:aws:s3:::fridge-album-deploy-ACCOUNT_ID/*",
+        "arn:aws:s3:::fridge-album-ACCOUNT_ID",
+        "arn:aws:s3:::fridge-album-ACCOUNT_ID/*"
+      ],
+      "Sid": "CloudFormationPackageBucket"
+    },
+    {
+      "Action": [
+        "lambda:*"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:lambda:us-west-2:ACCOUNT_ID:function:fridge-album-*",
+      "Sid": "ProjectServices"
+    },
+    {
+      "Action": [
+        "dynamodb:*"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:dynamodb:us-west-2:ACCOUNT_ID:table/fridge-album",
+      "Sid": "ProjectTable"
+    },
+    {
+      "Action": [
+        "apigateway:*"
+      ],
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:apigateway:us-west-2::/apis",
+        "arn:aws:apigateway:us-west-2::/apis/*"
+      ],
+      "Sid": "ProjectApi"
+    },
+    {
+      "Action": [
+        "ses:*"
+      ],
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:ses:us-west-2:ACCOUNT_ID:identity/album.example.com",
+        "arn:aws:ses:us-west-2:ACCOUNT_ID:receipt-rule-set/fridge-album",
+        "arn:aws:ses:us-west-2:ACCOUNT_ID:receipt-rule/fridge-album/*"
+      ],
+      "Sid": "ProjectSES"
+    },
+    {
+      "Action": [
+        "ses:SetActiveReceiptRuleSet",
+        "ses:ListReceiptRuleSets",
+        "ses:GetIdentityVerificationAttributes",
+        "ses:GetIdentityDkimAttributes"
+      ],
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "SESAccountLevelOps"
+    },
+    {
+      "Action": [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:GetRole",
+        "iam:UpdateRole",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:PassRole",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:CreatePolicy",
+        "iam:DeletePolicy",
+        "iam:GetPolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:GetPolicyVersion",
+        "iam:ListPolicyVersions"
+      ],
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:iam::ACCOUNT_ID:role/fridge-album-*",
+        "arn:aws:iam::ACCOUNT_ID:policy/fridge-album-*"
+      ],
+      "Sid": "ProjectRoles"
+    },
+    {
+      "Action": [
+        "sts:GetCallerIdentity"
+      ],
+      "Effect": "Allow",
+      "Resource": "*",
+      "Sid": "WhoAmI"
+    },
+    {
+      "Sid": "SESCreationOps",
+      "Effect": "Allow",
+      "Action": [
+        "ses:CreateReceiptRuleSet",
+        "ses:DeleteReceiptRuleSet",
+        "ses:CreateReceiptRule",
+        "ses:DeleteReceiptRule",
+        "ses:UpdateReceiptRule",
+        "ses:DescribeReceiptRuleSet",
+        "ses:DescribeReceiptRule",
+        "ses:DescribeActiveReceiptRuleSet",
+        "ses:CreateEmailIdentity",
+        "ses:DeleteIdentity",
+        "ses:VerifyDomainIdentity",
+        "ses:VerifyDomainDkim",
+        "ses:SetIdentityDkimEnabled",
+        "ses:GetEmailIdentity",
+        "ses:ListEmailIdentities",
+        "ses:GetIdentityVerificationAttributes",
+        "ses:GetIdentityDkimAttributes",
+        "ses:SetActiveReceiptRuleSet"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ProjectEvents",
+      "Effect": "Allow",
+      "Action": [
+        "events:*"
+      ],
+      "Resource": [
+        "arn:aws:events:us-west-2:ACCOUNT_ID:rule/fridge-album-daily"
+      ]
+    }
+  ],
+  "Version": "2012-10-17"
+}

@@ -1,0 +1,11 @@
+# Fridge Album dual-slot OTA layout (4 MB flash).
+# app0/app1 are 0x140000 each - the same size as the old single-app
+# partition, so the current firmware fits with its usual headroom.
+# nvs keeps its own partition: provisioning survives app swaps.
+# Name,   Type, SubType, Offset,  Size,    Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x140000,
+app1,     app,  ota_1,   0x150000,0x140000,
+spiffs,   data, spiffs,  0x290000,0x160000,
+coredump, data, coredump,0x3F0000,0x10000,
