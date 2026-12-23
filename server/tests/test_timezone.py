@@ -11,7 +11,7 @@
 
 Run from the server/ directory:  python3 tests/test_timezone.py
 """
-import io, json, os, sys
+import io, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from test_harness import FakeS3, FakeTable, FakeSES, load_processor
@@ -38,7 +38,10 @@ fw = open(fw_path).read()
 for z in zones:
     assert f'{{"{z}"' in fw, f"{z} missing from the firmware TZ table"
 assert "M3.2.0,M11.1.0" in fw, "US DST rules missing from the firmware"
-assert '"1.2.0"' in fw, "firmware version not bumped"
+m = re.search(r'#define FW_VERSION "(\d+)\.(\d+)\.(\d+)"', fw)
+assert m, "no FW_VERSION define in the firmware"
+assert tuple(int(x) for x in m.groups()) >= (1, 2, 0), \
+    "firmware predates the timezone library (needs >= 1.2.0)"
 print("2. firmware TZ table covers every config zone OK")
 
 # ------------------------------------------------- processor behavior

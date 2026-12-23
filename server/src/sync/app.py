@@ -108,6 +108,20 @@ def get_manifest(device_id: str) -> dict:
                                   "group": group, "household": household}
         except Exception:
             pass
+    # Firmware offers are overlaid from the meta item at serve
+    # time: publishing a build updates meta immediately, while
+    # the manifest files in S3 only learn about it at the next
+    # processor rebuild. Without this overlay a freshly published
+    # build stays invisible and a stale one keeps being offered.
+    try:
+        meta = table().get_item(Key={"id": 0}).get("Item", {})
+        raw_fw = meta.get("firmware")
+        if raw_fw:
+            fw = json.loads(raw_fw) if isinstance(raw_fw, str) else raw_fw
+            if isinstance(fw, dict) and fw:
+                manifest["firmware"] = fw
+    except Exception:
+        pass
     return manifest
 
 

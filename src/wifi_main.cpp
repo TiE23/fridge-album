@@ -37,7 +37,7 @@
 #include <Fonts/FreeSansBold12pt7b.h>
 
 #define DEV_VERBOSE true
-#define FW_VERSION "1.2.2"
+#define FW_VERSION "1.2.3"
 
 SPIClass hspi(HSPI);
 
@@ -693,6 +693,8 @@ bool applyOta(const String &url0, long totalSize, const String &wantSha) {
     HTTPClient http;
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     http.begin(client, url);
+    http.addHeader("x-device-token", token);
+    http.addHeader("x-device-id", deviceId());
     const char *hdrKeys[] = {"Location"};
     http.collectHeaders(hdrKeys, 1);
     int code = http.GET();
@@ -785,8 +787,21 @@ bool applyOta(const String &url0, long totalSize, const String &wantSha) {
   return false;
 }
 
+// Dotted-numeric version compare: is `offered` strictly newer
+// than `current`? (A plain != check once tried to "update" a
+// 1.2.1 unit DOWN to a stale manifest's 1.2.0 offer.)
+bool versionNewer(const String &offered, const String &current) {
+  int o[4] = {0, 0, 0, 0}, c[4] = {0, 0, 0, 0};
+  sscanf(offered.c_str(), "%d.%d.%d.%d", &o[0], &o[1], &o[2], &o[3]);
+  sscanf(current.c_str(), "%d.%d.%d.%d", &c[0], &c[1], &c[2], &c[3]);
+  for (int i = 0; i < 4; i++) {
+    if (o[i] != c[i]) return o[i] > c[i];
+  }
+  return false;
+}
+
 void maybeOta(bool atBoot) {
-  if (!fwAvailUrl.length() || fwAvailVersion == FW_VERSION) return;
+  if (!fwAvailUrl.length() || !versionNewer(fwAvailVersion, FW_VERSION)) return;
   if (cfgFwMode == "off") return;
   if (cfgFwMode == "boot" && !atBoot) return;
   Serial.print("Firmware ");
