@@ -37,7 +37,7 @@
 #include <Fonts/FreeSansBold12pt7b.h>
 
 #define DEV_VERBOSE true
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.2.1"
 
 SPIClass hspi(HSPI);
 
@@ -716,22 +716,47 @@ bool applyOta(const String &url0, long totalSize, const String &wantSha) {
     Sha256 ctx;
     ctx.init();
     WiFiClient *stream = http.getStreamPtr();
-    uint8_t buf[1024];
+    static uint8_t buf[8192];
     size_t written = 0;
     unsigned long startMs = millis();
-    while (millis() - startMs < 120000) {
+    unsigned long lastProgressMs = startMs;
+    size_t nextLogAt = 131072;
+    // Stall-based timeout: a full image on a slow connection may
+    // take a while, so give up only when bytes stop arriving
+    // (30 s of silence) or after a generous 10-minute overall
+    // cap. The previous fixed 120 s deadline with a 1 KB buffer
+    // could not finish a 1.15 MB image, and every failed attempt
+    // died silently on the SHA check below.
+    while (millis() - lastProgressMs < 30000 && millis() - startMs < 600000) {
       size_t avail = stream->available();
       if (avail) {
-        size_t n = stream->readBytes(buf, min(avail, sizeof(buf)));
-        ctx.update(buf, n);
-        written += Update.write(buf, n);
-        if (totalSize > 0 && (long)written >= totalSize) break;
+        int n = stream->read(buf, min(avail, sizeof(buf)));
+        if (n > 0) {
+          ctx.update(buf, (size_t)n);
+          written += Update.write(buf, (size_t)n);
+          lastProgressMs = millis();
+          if (written >= nextLogAt) {
+            Serial.print("OTA: ");
+            Serial.print(written);
+            Serial.print(" / ");
+            Serial.print(totalSize);
+            Serial.println(" bytes");
+            nextLogAt += 131072;
+          }
+          if (totalSize > 0 && (long)written >= totalSize) break;
+        } else {
+          delay(2);
+        }
       } else {
-        if (!http.connected() && written > 0) break;
         if (!http.connected() && totalSize < 0) break;
         delay(5);
       }
     }
+    Serial.print("OTA download finished: ");
+    Serial.print(written);
+    Serial.print(" of ");
+    Serial.print(totalSize);
+    Serial.println(" bytes");
     http.end();
     uint8_t digest[32];
     ctx.finish(digest);
