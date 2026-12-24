@@ -101,7 +101,5 @@ production access (or verify each family address individually).
 
 ## Small cleanups
 
-- Evicted photos' stored originals are not deleted (minor S3
-  leak in originals/).
 - The unprovisioned status screen's footer shows a zero MAC
   (MAC is read before Wi-Fi init). Cosmetic.

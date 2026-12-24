@@ -1503,9 +1503,9 @@ def daily_job() -> dict:
         except Exception:
             continue
         if age > int(cfg.get("trash_days", 7)):
-            for ext in ("bin", "jpg"):
+            for key in (trash_key(it, "bin"), trash_key(it, "jpg"), original_key(it)):
                 try:
-                    s3().delete_object(Bucket=BUCKET, Key=trash_key(it, ext))
+                    s3().delete_object(Bucket=BUCKET, Key=key)
                 except Exception:
                     pass
             table().delete_item(Key={"id": pid})
