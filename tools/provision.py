@@ -3,13 +3,24 @@
 
 Run on the machine the ESP32 is plugged into, from the repo root:
 
-    python3 tools/provision.py [--no-flash]
+    python3 tools/provision.py [--no-flash] [--per-device-token [--unit-id MAC]]
 
 It flashes the wifi firmware (unless --no-flash), then sends the
 board one JSON line with the Wi-Fi credentials, the sync API endpoint
-(from your deployed stack) and the device token (server/.device-token).
-The board stores them in its NVS flash; nothing is written to disk
-here beyond what already exists.
+(from your deployed stack) and the device token. The board stores
+them in its NVS flash; nothing is written to disk here beyond what
+already exists.
+
+Device token: by default the shared token (server/.device-token).
+With --per-device-token a fresh random token is generated for this
+unit, stored as "token" on its record (devices/<mac>.json in the
+album bucket, every other field preserved), read back to confirm,
+and only then sent to the board in the same "token" field. If the
+record write fails nothing is sent and the unit keeps whatever it
+had. The unit id is the board's MAC: pass --unit-id, or it is read
+over USB with PlatformIO's esptool. The token is never printed.
+Requires the server code that accepts per-device tokens to be
+deployed first (see SECURITY-AFP.md, migration sequence).
 
 Wi-Fi credentials come from, in order:
   1. FRIDGE_WIFI_SSID / FRIDGE_WIFI_PASSWORD environment variables
@@ -33,6 +44,8 @@ import getpass
 import glob
 import json
 import os
+import re
+import secrets
 import subprocess
 import sys
 import time
@@ -69,6 +82,69 @@ def stack_output(key: str) -> str:
         if o["OutputKey"] == key:
             return o["OutputValue"]
     sys.exit(f"Stack output {key} not found - is the backend deployed?")
+
+
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+
+def read_mac(port: str) -> str:
+    """The board's Wi-Fi MAC via esptool (ships with PlatformIO)."""
+    tool = os.path.expanduser("~/.platformio/packages/tool-esptool/esptool")  # esptool v5 binary
+    if not os.path.exists(tool):
+        sys.exit("esptool not found; pass --unit-id <mac> (shown on the unit's status screen).")
+    out = subprocess.run([tool, "--port", port, "read-mac"], capture_output=True, text=True)
+    m = re.search(r"MAC:\s*([0-9a-fA-F:]{17})", out.stdout)
+    if not m:
+        sys.exit("Could not read the board's MAC; pass --unit-id <mac>.")
+    return m.group(1).lower()
+
+
+def new_device_token() -> str:
+    """Opaque random token; same generator deploy.sh uses for the shared one."""
+    return secrets.token_urlsafe(24)
+
+
+def device_record_with_token(record: dict, mac: str, token: str) -> dict:
+    """The unit's record with its token set; every other field kept."""
+    rec = dict(record) if isinstance(record, dict) else {}
+    rec.setdefault("device", mac)
+    rec["token"] = token
+    return rec
+
+
+def store_device_token(bucket: str, mac: str, token: str) -> None:
+    """Write the token onto devices/<mac>.json and confirm by read-back.
+    Exits (before anything is sent to the board) on any failure."""
+    uri = f"s3://{bucket}/devices/{mac}.json"
+    got = subprocess.run([AWS, "s3", "cp", uri, "-", "--region", "us-west-2"],
+                         capture_output=True, text=True)
+    record = {}
+    if got.returncode == 0 and got.stdout.strip():
+        try:
+            record = json.loads(got.stdout)
+        except Exception:
+            sys.exit(f"{uri} exists but is not JSON; not touching it.")
+    body = json.dumps(device_record_with_token(record, mac, token))
+    put = subprocess.run([AWS, "s3", "cp", "-", uri, "--region", "us-west-2",
+                          "--content-type", "application/json"],
+                         input=body, capture_output=True, text=True)
+    if put.returncode != 0:
+        sys.exit("Could not store the per-device token on the unit's record; nothing sent to the board.")
+    back = subprocess.run([AWS, "s3", "cp", uri, "-", "--region", "us-west-2"],
+                          capture_output=True, text=True)
+    try:
+        ok = json.loads(back.stdout).get("token") == token
+    except Exception:
+        ok = False
+    if not ok:
+        sys.exit("Per-device token did not read back from the unit's record; nothing sent to the board.")
+    print(f"Per-device token stored on devices/{mac}.json (value not shown).")
+
+
+def provisioning_payload(ssid: str, password: str, api: str, token: str, album: str) -> str:
+    """The one JSON line the board accepts. Shape is fixed by the
+    firmware: the token goes in "token" whether shared or per-device."""
+    return json.dumps({"ssid": ssid, "pass": password, "api": api, "token": token, "album": album}) + "\n"
 
 
 def master_households() -> list:
@@ -154,7 +230,7 @@ def flag_value(name: str) -> str:
 
 
 def main() -> None:
-    skip = {flag_value("--group"), flag_value("--household")}
+    skip = {flag_value("--group"), flag_value("--household"), flag_value("--unit-id")} - {""}
     args = [a for a in sys.argv[1:] if not a.startswith("--") and a not in skip]
     no_flash = "--no-flash" in sys.argv
     port = args[0] if args else find_port()
@@ -163,6 +239,12 @@ def main() -> None:
     with open(os.path.join(REPO, "server", ".device-token")) as f:
         token = f.read().strip()
     ssid, password, _where = wifi_credentials(flag_value("--group"), flag_value("--household"))
+    if "--per-device-token" in sys.argv:
+        mac = (flag_value("--unit-id") or read_mac(port)).strip().lower()
+        if not MAC_RE.match(mac):
+            sys.exit(f"--unit-id must be a MAC like 44:1d:64:8c:11:4c, got {mac!r}")
+        token = new_device_token()
+        store_device_token(stack_output("BucketName"), mac, token)
 
     if not no_flash:
         print(f"Flashing wifi firmware to {port} ...")
@@ -173,7 +255,7 @@ def main() -> None:
             sys.exit("Flash failed.")
 
     print("Waiting for the provisioning window ...")
-    payload = json.dumps({"ssid": ssid, "pass": password, "api": api, "token": token, "album": album}) + "\n"
+    payload = provisioning_payload(ssid, password, api, token, album)
     deadline = time.time() + 180
     sent = False
     with serial.Serial(port, 115200, timeout=1) as ser:

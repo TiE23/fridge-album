@@ -78,4 +78,51 @@ assert not any("/" in k[len("devices/"):] or ".." in k for k in s3f.store if k.s
 assert call("/manifest", token="nope", dev="../x")["statusCode"] == 401
 assert call("/manifest", token="nope", dev=MAC)["statusCode"] == 401
 print("2. malformed ids get 400 before storage; bad token still 401")
+
+# ---------------------------------------------------------- device tokens
+PER = "fake-per-device-token-1"
+TOKEN_MAC = "00:11:22:33:44:55"
+s3f.store[f"devices/{TOKEN_MAC}.json"] = json.dumps({"device": TOKEN_MAC, "token": PER, "name": "kitchen"}).encode()
+# The deployed unit's record today: no "token" field at all
+s3f.store[f"devices/{MAC}.json"] = json.dumps({"device": MAC, "fw": "1.2.4"}).encode()
+
+assert call("/manifest", token=SHARED, dev=TOKEN_MAC)["statusCode"] == 200, "shared token always works"
+assert call("/manifest", token=PER, dev=TOKEN_MAC)["statusCode"] == 200, "per-device token works"
+assert call("/manifest", token=PER, dev=TOKEN_MAC.upper())["statusCode"] == 200, "any MAC case"
+assert call("/frame/1", token=PER, dev=TOKEN_MAC)["statusCode"] == 302
+r = call("/checkin", token=PER, dev=TOKEN_MAC, method="POST", body={"fw": "1.2.5", "token": "attacker"})
+assert r["statusCode"] == 200
+rec = json.loads(s3f.store[f"devices/{TOKEN_MAC}.json"])
+assert rec["token"] == PER and rec["fw"] == "1.2.5", "checkin preserves the token and cannot set it"
+m = call("/manifest", token=PER, dev=TOKEN_MAC)
+assert PER not in m["body"], "the token never appears in a response"
+print("3. shared and per-device tokens accepted")
+
+assert call("/manifest", token="wrong", dev=TOKEN_MAC)["statusCode"] == 401
+assert call("/manifest", token="", dev=TOKEN_MAC)["statusCode"] == 401
+assert call("/manifest", token=PER, dev=MAC)["statusCode"] == 401, "a token is only valid for its own unit"
+assert call("/manifest", token=PER)["statusCode"] == 401, "per-device token needs its unit id"
+assert call("/manifest", token=PER, dev="ff:ff:ff:ff:ff:ff")["statusCode"] == 401
+assert call("/manifest", token=PER[:-1], dev=TOKEN_MAC)["statusCode"] == 401
+print("4. wrong tokens rejected")
+
+# Deployed unit: record without token + shared token -> exactly as today
+r = call("/checkin", token=SHARED, dev=MAC, method="POST", body={"fw": "1.2.4"})
+assert r["statusCode"] == 200 and "token" not in json.loads(s3f.store[f"devices/{MAC}.json"])
+assert call("/manifest", token=SHARED, dev=MAC)["statusCode"] == 200
+# Unknown id + shared token -> exactly as today (served, record created on checkin)
+assert call("/manifest", token=SHARED, dev="12:34:56:78:9a:bc")["statusCode"] == 200
+assert call("/checkin", token=SHARED, dev="12:34:56:78:9a:bc", method="POST", body={})["statusCode"] == 200
+# A record whose token is not a non-empty string never matches anything
+s3f.store["devices/de:ad:be:ef:00:01.json"] = json.dumps({"token": ""}).encode()
+assert call("/manifest", token="", dev="de:ad:be:ef:00:01")["statusCode"] == 401
+s3f.store["devices/de:ad:be:ef:00:02.json"] = json.dumps({"token": None}).encode()
+assert call("/manifest", token="None", dev="de:ad:be:ef:00:02")["statusCode"] == 401
+print("5. tokenless record + shared token, and unknown id, unchanged")
+
+# Shared token unset (misconfigured stack): shared path never matches
+sync.DEVICE_TOKEN = ""
+assert call("/manifest", token="", dev=MAC)["statusCode"] == 401
+assert call("/manifest", token=PER, dev=TOKEN_MAC)["statusCode"] == 200
+sync.DEVICE_TOKEN = SHARED
 print("ALL SYNC AUTH TESTS PASS")

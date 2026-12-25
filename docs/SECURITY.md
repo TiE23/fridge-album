@@ -14,7 +14,11 @@ the AWS account, not the confidentiality of the photos.
   minutes).
 - **API access:** every sync request carries a device token
   header; the API rejects anything without it. One token is
-  shared by all units. The unit id is its MAC address, which is
+  shared by all units; a unit can additionally be given its own
+  token (`tools/provision.py --per-device-token`), stored on its
+  device record, and the API accepts either. The shared token
+  keeps working until a separate, later decision retires it
+  (migration steps in SECURITY-AFP.md). The unit id is its MAC address, which is
   not a secret (it is printed on status screens). The sync API
   rejects any x-device-id that is not a MAC address with a 400
   before it is used in a storage key.

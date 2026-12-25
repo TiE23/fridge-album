@@ -63,7 +63,7 @@ are fake placeholders - never use them literally.
 | --- | --- | --- | --- |
 | `.env` | `.env.example` | yes | Your album domain/address, who may use the album, admins |
 | `households.json` | `households.example.json` | optional | Named households, their people and roles, and each household's photo slots |
-| `.device-token` | (created by deploy.sh) | automatic | The shared secret your fridge units present to the sync API |
+| `.device-token` | (created by deploy.sh) | automatic | The shared secret your fridge units present to the sync API (treat it like a password; `tools/provision.py --per-device-token` gives a unit its own token instead) |
 
 One more, over in `tools/`: `wifi.local.env` (copy from
 `tools/wifi.local.env.example`) can hold a Wi-Fi network name and

@@ -14,10 +14,18 @@ x-device-token header and its unit id (MAC address) in x-device-id.
 
 Anything else, or a bad token, gets a 401/404.
 
+Authentication: a request is accepted when x-device-token matches
+the shared DEVICE_TOKEN, OR the "token" field on that unit's own
+device record (devices/<unit-id>.json, written by
+tools/provision.py). Records without a token field, and unknown
+unit ids, behave exactly as before: shared token only. The shared
+token is never disabled here; retiring it is a separate decision.
+
 Unit ids must look like a MAC address (any case; stored lowercase)
 or be absent. Anything else gets a 400 before any storage access.
 """
 
+import hmac
 import json
 import os
 import re
@@ -67,6 +75,22 @@ DEVICE_ID_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 def valid_device_id(device_id: str) -> bool:
     """Empty is valid (no id: shared album manifest, as always)."""
     return device_id == "" or bool(DEVICE_ID_RE.match(device_id))
+
+
+def _token_eq(presented, expected) -> bool:
+    if not isinstance(expected, str) or not expected or not isinstance(presented, str):
+        return False
+    return hmac.compare_digest(presented.encode(), expected.encode())
+
+
+def authenticated(presented: str, device_id: str) -> bool:
+    if _token_eq(presented, DEVICE_TOKEN):
+        return True
+    # Per-device token: only for a well-formed id, so a garbage id
+    # never reaches S3. No record / no "token" field -> no match.
+    if device_id and valid_device_id(device_id):
+        return _token_eq(presented, device_record(device_id).get("token"))
+    return False
 
 
 def device_record(device_id: str) -> dict:
@@ -141,9 +165,9 @@ def get_manifest(device_id: str) -> dict:
 
 def handler(event, context):
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
-    if not DEVICE_TOKEN or headers.get("x-device-token") != DEVICE_TOKEN:
-        return {"statusCode": 401, "body": "bad device token"}
     device_id = (headers.get("x-device-id") or "").strip().lower()
+    if not authenticated(headers.get("x-device-token") or "", device_id):
+        return {"statusCode": 401, "body": "bad device token"}
     if not valid_device_id(device_id):
         return {"statusCode": 400, "body": "bad x-device-id"}
     path = event.get("rawPath", "")
