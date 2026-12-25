@@ -211,3 +211,36 @@ the token is acceptable; it is as sensitive as the token itself.
 Prefer a per-device token so one leaked link is revocable alone. The
 script takes values from flags or `FRIDGE_API` / `FRIDGE_TOKEN` /
 `FRIDGE_ALBUM` and never reads the repo's secret files.
+
+## The break-it tool (`tools/break_unit.py`)
+
+For a sacrificial bench unit only. Value-level breakage over the
+normal provisioning channel, no firmware risk:
+
+| Breakage | What it sends | Unit should then report |
+|---|---|---|
+| `wrong-password` | `{"op":"wifi"}` with the current SSID (from `STATE`) and a wrong password | `JOIN ok=false reason=wrong_password`, "No Wi-Fi" screen |
+| `no-such-network` | `{"op":"wifi"}` with SSID `fridge-break-test-no-such-network` | `JOIN ok=false reason=network_not_found` |
+| `wrong-api` | full payload, API endpoint `https://break-test.invalid/api` | `JOIN ok=true`, then `MANIFEST_FAILED`, "Sync problem" screen |
+| `wrong-token` | full payload, token `break-test-invalid-token` | `JOIN ok=true`, then `MANIFEST_FAILED` (HTTP 401) |
+| `wipe` | nothing: refused, exit 3 | n/a (no wipe command; hook described above) |
+
+The full-payload breakages rewrite every field, so the real values
+for the other fields come from flags or `FRIDGE_WIFI_SSID`,
+`FRIDGE_WIFI_PASSWORD`, `FRIDGE_API`, `FRIDGE_TOKEN`, `FRIDGE_ALBUM`;
+the tool never reads the repo's secret files and masks the password
+and token in everything it prints. A real port needs both `--port`
+(no auto-detect, on purpose) and `--yes-this-is-a-sacrificial-unit`.
+`--mock` runs against an in-process fake unit (same state machine as
+the page's `MockUnit`); `--dry-run` prints the masked payload.
+Undo with the recovery page or `tools/provision.py --no-flash`.
+
+Python and the page build the same payloads (a parity test runs
+protocol.js under node). One byte-level difference: Python's
+`json.dumps` writes `", "` / `": "` separators and `JSON.stringify`
+writes none; the firmware's `jsonValue()` skips to the value's quote,
+so both parse the same.
+
+Tests: `python3 tools/tests/test_break_unit.py` (payload builders,
+parser, all four breakages and the closed-window case in mock mode,
+CLI guards, recovery link format, Python/JS parity).
