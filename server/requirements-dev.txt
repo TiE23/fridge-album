@@ -1,0 +1,11 @@
+# What the server test suite needs to run locally (not deployed;
+# deploy.sh bundles Pillow for Lambda itself).
+#   python3 -m pip install -r server/requirements-dev.txt
+#   cd server && for t in tests/test_*.py; do python3 "$t"; done
+#
+# Pillow: the processor imports it at load time; most suites need it.
+# Not listed on purpose:
+#   boto3    - tests/test_harness.py stubs it; nothing hits AWS.
+#   tzdata   - nothing imports zoneinfo; timezones use fixed offsets.
+#   pyserial - test_provision_token.py stubs it.
+Pillow>=10
