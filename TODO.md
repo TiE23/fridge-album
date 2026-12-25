@@ -139,15 +139,13 @@ breakage x recovery step. Design notes live with the project
 docs (DESIGN-recovery-tool.md in Muse's workspace until this
 gets built).
 
-## SES production access
+## SES production access (done 2026-12-25)
 
-AWS SES sending is in sandbox mode: reply emails only deliver to
-verified addresses. Production access was requested 2026-12-25
-(Kyle submitted it from the console); awaiting AWS review, with
-the decision coming by email. Until it lands, individual family
-addresses can be verified one by one: kurt.geib@gmail.com was
-created 2026-12-25 and is pending his click on the AWS
-verification email.
+AWS approved the production access request the same day it was
+submitted (case 179822762500386). The account is out of the SES
+sandbox in us-west-2: reply emails deliver to any allowlisted
+sender, no per-address verification needed. (Kurt's individual
+identity verification, created the same morning, became moot.)
 
 ## Small cleanups
 
