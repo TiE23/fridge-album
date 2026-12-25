@@ -244,3 +244,94 @@ so both parse the same.
 Tests: `python3 tools/tests/test_break_unit.py` (payload builders,
 parser, all four breakages and the closed-window case in mock mode,
 CLI guards, recovery link format, Python/JS parity).
+
+## Before the page can help a real frame
+
+The page and break-it tool need the recovery additions on the unit.
+A unit on firmware without them (including every unit deployed
+before this branch) never answers `STATE?`, so the page tells the
+person it is not answering. Roll-out order:
+
+1. Bench-verify the firmware additions (matrix below).
+2. Bump `FW_VERSION` and publish via OTA (docs/OTA.md) so deployed
+   units get the additions while they are still online. A unit that
+   is already offline can only get them over USB (phase 2 reflash, or
+   the owner with provision.py).
+3. Publish the page and send each household its recovery link.
+
+Deferred: a legacy fallback in the page (if a window opens but
+`STATE?` gets no answer, treat it as old firmware: full setup still
+works with the old payload, confirmed by `WIFI_OK` / `WIFI_FAILED`
+without a reason; Wi-Fi-only change cannot, since the old firmware
+would wipe the endpoint and token).
+
+## Publishing the page (self-hosters)
+
+The page is plain files; any HTTPS static host works (Web Serial
+needs HTTPS, or a local file / localhost for testing). With GitHub
+Pages from your own fork of this repo:
+
+1. Settings, Pages, "Deploy from a branch", branch `main`, folder
+   `/ (root)`. Pages publishes the repo as is, so the page is at
+   `https://<you>.github.io/<repo>/tools/recovery/`.
+2. Pages on a private repo needs a paid GitHub plan; the page holds
+   no secrets, so a public repo is fine (deployment values live only
+   in recovery links).
+3. Make links: `python3 tools/make_recovery_link.py --page <that URL>
+   --api <ApiEndpoint stack output> --token <token> --album <album
+   address> --household "<name>"`.
+4. To try it with no frame, open the page and press "Try the demo".
+
+No build step and no workflow file are needed. (This branch does not
+enable Pages or deploy anything; the owner does that.)
+
+## Bench test matrix
+
+Breakage (rows) x recovery step (columns). `mock` = verified only
+against the mock unit in headless tests; `bench` = awaiting a
+sacrificial unit; `phase 2` = step not built yet; `-` = not
+applicable. Nothing here has been run on hardware.
+
+| Breakage / how induced | See what's wrong | Change Wi-Fi | Set up again | Reflash | Erase + reflash |
+|---|---|---|---|---|---|
+| Wrong Wi-Fi password (`break_unit wrong-password`) | mock; bench | mock (wrong_password msg, then fix); bench | mock; bench | phase 2 | phase 2 |
+| SSID not found (`break_unit no-such-network`) | mock; bench | mock (network_not_found msg); bench | mock; bench | phase 2 | phase 2 |
+| 5 GHz-only network chosen (real dual-band router) | - | mock (reads as not found + 2.4 GHz hint); bench (driver reason code) | bench | - | - |
+| Same network re-entered (no-op) | - | mock (clean no-op success); bench | - | - | - |
+| Wrong API endpoint (`break_unit wrong-api`) | bench (STATE cannot show it) | - (does not fix it) | mock; bench | phase 2 | phase 2 |
+| Wrong device token (`break_unit wrong-token`) | bench | - | mock; bench | phase 2 | phase 2 |
+| Provisioning wiped (esptool erase NVS; no serial wipe) | mock (shows "not set up"); bench | mock (refuses, points to Set up again); bench | mock; bench | phase 2 | phase 2 |
+| Window closed / unit running when page connects | mock (EN prompt, then proceeds or plain failure); bench (EN, replug, page restart button) | mock; bench | mock; bench | - | - |
+| Page opening the port resets or holds the board (DTR/RTS) | bench | bench | bench | - | - |
+| Wedging config override (server-side device override) | bench | - | - | phase 2 | phase 2 |
+| Garbage in inactive OTA slot (esptool write) | bench | - | - | phase 2 | phase 2 |
+| Forced unproven boot / rollback (pairs with OTA rollback test) | bench | - | - | phase 2 | phase 2 |
+| Interrupted OTA / boot loop | bench | - | - | phase 2 | phase 2 |
+| Dead hardware | out of scope | - | - | - | - |
+
+Firmware rows also needing bench proof, independent of the page:
+`STATE` at boot shows the right MAC before Wi-Fi starts; `STATE?`
+extends the window; `JOIN` reason codes on real routers (WPA2 and
+WPA3, wrong password reported as 15 vs 202); `PROVISION_UNCHANGED`
+skips the restart; provision.py still behaves the same.
+
+## Phase 2
+
+- esptool-js reflash in the page ("Reinstall", "Start over"):
+  vendor esptool-js (one file, no build step if the prebuilt bundle
+  is used), add a flash flow with progress, chip check, and
+  re-provision after. About 2-3 days including mock-level tests;
+  real confidence needs bench sessions, since flashing cannot be
+  mocked meaningfully.
+- Hosting firmware binaries for it: the page needs bootloader,
+  partition table, boot_app0 and app images over HTTPS with CORS.
+  The album bucket is private on purpose, so either commit release
+  binaries to the Pages site (simple, public firmware is fine under
+  the threat model) or a GitHub Release (needs a CORS-friendly
+  path). About 1 day, plus a publish step in tools/publish_firmware.py.
+- GitHub Pages deployment: enabling Pages on the owner's repo and a
+  real end-to-end check of the published URL. Under an hour, plus a
+  bench session.
+- Legacy-firmware fallback in the page (see above): about half a day.
+- Serial wipe command (`{"op":"wipe"}`) only if the bench shows it is
+  needed; destructive, so deliberately left out.
