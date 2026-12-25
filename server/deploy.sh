@@ -47,8 +47,10 @@ if [ -z "$DEVICE_TOKEN" ] && [ -f .device-token ]; then
 fi
 if [ -z "$DEVICE_TOKEN" ]; then
   DEVICE_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
-  echo "$DEVICE_TOKEN" > .device-token
-  echo "Generated DEVICE_TOKEN=$DEVICE_TOKEN  (saved to server/.device-token - the fridges need it)"
+  # Owner-only file, and the value is never echoed: terminal
+  # scrollback, screen shares and CI logs are where secrets leak.
+  (umask 077; echo "$DEVICE_TOKEN" > .device-token)
+  echo "Generated a device token and saved it to server/.device-token (owner-only; the fridges need it)"
 fi
 aws cloudformation deploy \
   --template-file build/packaged.yaml \
@@ -68,6 +70,10 @@ if [ -f households.json ]; then
   python3 ../tools/validate_households.py households.json
   BUCKET_NAME=$(aws cloudformation describe-stacks --stack-name $STACK --region $REGION \
     --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue" --output text)
+  # Private temp file (mktemp is owner-only), not a fixed /tmp path:
+  # the stripped copy still holds people's names and addresses.
+  HH_UPLOAD=$(mktemp "${TMPDIR:-/tmp}/fridge-households.XXXXXX")
+  export HH_UPLOAD
   python3 - << 'PYEOF'
 import json
 data = json.load(open("households.json"))
@@ -80,10 +86,11 @@ for g in data.get("groups", []):
         strip_wifi(hh)
 for hh in data.get("households", []):
     strip_wifi(hh)
-json.dump(data, open("/tmp/households-upload.json", "w"), indent=1)
+import os
+json.dump(data, open(os.environ["HH_UPLOAD"], "w"), indent=1)
 PYEOF
-  aws s3 cp /tmp/households-upload.json "s3://$BUCKET_NAME/config/households.json" --region $REGION
-  rm -f /tmp/households-upload.json
+  aws s3 cp "$HH_UPLOAD" "s3://$BUCKET_NAME/config/households.json" --region $REGION
+  rm -f "$HH_UPLOAD"
   echo "Uploaded households.json (Wi-Fi passwords stripped) to s3://$BUCKET_NAME/config/households.json"
 else
   echo "No households.json - env allowlist only (see households.example.json)."
@@ -92,10 +99,11 @@ fi
 # 3. Activate the SES receipt rule set (only one can be active per region)
 aws ses set-active-receipt-rule-set --rule-set-name fridge-album --region $REGION
 
-# 4. Show what DNS needs at Porkbun
+# 4. Show what DNS needs at your registrar
 aws cloudformation describe-stacks --stack-name $STACK --region $REGION \
   --query "Stacks[0].Outputs" --output table
 echo
 echo "At your registrar, for $ALBUM_DOMAIN add:"
 echo "  - the MX record and 3 DKIM CNAME records from the outputs above"
 echo "  - check SES console: if the identity asks for a _amazonses TXT token, add that too"
+echo "  - recommended: a DMARC TXT record at _dmarc.$ALBUM_DOMAIN (see SETUP.md step 6)"

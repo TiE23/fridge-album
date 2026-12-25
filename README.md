@@ -130,7 +130,8 @@ once.
 
 ```sh
 cd server
-python3 tests/test_processor.py   # and the other suites alongside it
+python3 -m pip install -r requirements-dev.txt   # Pillow; tests fake AWS
+for t in tests/test_*.py; do python3 "$t"; done  # every suite
 ./deploy.sh                       # validate, package, deploy (AWS)
 ```
 
