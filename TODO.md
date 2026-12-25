@@ -110,6 +110,13 @@ router or password) and the unit simply cannot get online.
 Then: lost or wrong provisioning, a wedging config state, and
 last a wedged firmware (interrupted OTA, boot loop).
 
+Hard requirement (Kyle, 2026-12-25): the tool must be able to
+CHANGE the unit's Wi-Fi network - a different SSID and password,
+not just repair the existing one - and the unit should confirm
+over serial that it actually joined the new network before the
+tool declares success, so a mistyped password does not leave
+the unit silently offline.
+
 Recovery ladder, least destructive first: talk to the unit over
 serial and diagnose; re-provision only; reflash the current
 stable firmware and re-provision; full erase and start over.
