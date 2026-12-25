@@ -76,3 +76,67 @@ deployment values. See "Recovery links" below.
 Ladder, gentlest first: See what's wrong (read-only), Change Wi-Fi,
 Set up again (full provisioning). Reflash and full erase are phase 2
 (esptool-js).
+
+## Firmware additions (1.2.4, recovery reporting)
+
+Small, all in the provisioning/serial area of `src/wifi_main.cpp`.
+The OTA updater, health check and partition table are untouched.
+`FW_VERSION` is unchanged (these ship with the next version bump).
+Build-verified only; not yet run on a unit.
+
+Output lines (one line each: a word, a space, flat JSON):
+
+    STATE {"unit":"AA:BB:CC:DD:EE:FF","fw":"1.2.4","provisioned":true,"ssid":"Example-Home"}
+    JOIN {"ok":true,"ssid":"Example-Home","rssi":-61}
+    JOIN {"ok":false,"ssid":"Example-Home","reason":"wrong_password","code":15}
+
+- `STATE` is printed at every boot right after `Fridge Album: wifi
+  sync`, and on request. `unit` is the station MAC read from eFuse
+  (same value as the panel footer). `provisioned` is true when both
+  an SSID and an API endpoint are stored. It never carries the
+  password, token, endpoint or album address.
+- `JOIN` follows every join attempt, next to the existing `WIFI_OK`
+  / `WIFI_FAILED` lines (kept). `reason` is one of
+  `network_not_found` (driver reason 201 NO_AP_FOUND, or status
+  NO_SSID_AVAIL), `wrong_password` (reasons 202 AUTH_FAIL, 15 4-way
+  handshake timeout, 204 handshake timeout, 14 MIC failure, or status
+  CONNECT_FAILED), else `unknown`. `code` is the raw driver reason (0
+  if none was seen). The ESP32 driver reports a wrong WPA2 password
+  as 15 or 202 depending on the router; both map to wrong_password.
+  A 5 GHz-only network looks like `network_not_found` to the ESP32.
+- Every window now ends with exactly one of `PROVISION_SAVED`,
+  `PROVISION_UNCHANGED` or `PROVISION_CLOSED` (timed out). A rejected
+  line prints `PROVISION_REJECTED <why>` and the window stays open.
+
+Input lines accepted inside a window:
+
+- the existing five-field payload: unchanged behavior.
+- `STATE?`: prints `STATE`, and keeps the window open at least 30 s
+  more, so a person at the page is not racing the 6 s boot window.
+- `{"op":"wifi","ssid":"...","pass":"..."}`: change Wi-Fi only;
+  api, token and album are kept. Rejected with `PROVISION_REJECTED
+  not_provisioned` when the unit has no endpoint (use full setup).
+  If SSID and password equal what is stored it prints
+  `PROVISION_UNCHANGED` and the window closes without a restart; the
+  unit then joins as usual and prints `JOIN`.
+- a JSON line with no `ssid`: `PROVISION_REJECTED no_ssid` (was
+  silently ignored).
+
+Still not accepted: a wipe. Erasing provisioning over serial would
+need a new command (for example `{"op":"wipe"}` calling
+`prefs.clear()` then restart). It is deliberately not added: it is a
+destructive command on family units and the page does not need it
+(full setup overwrites everything). The break-it tool reports that it
+cannot wipe; esptool `erase_region` of the NVS partition is the bench
+route.
+
+After `PROVISION_SAVED` the unit reboots (as before), prints
+`STATE`, opens its 6 s window, then joins and prints `JOIN`. A tool
+waits for that `JOIN`, about 40 s worst case.
+
+Compatibility: `tools/provision.py` is unchanged. Its triggers
+(`PROVISION_WINDOW`, `NEED_PROVISION`) and stop lines are still
+printed as before; the new lines do not contain any of them. Manual
+check for the owner on the next real provisioning run: provision.py
+prints the extra `board: STATE ...` / `board: JOIN ...` lines and
+otherwise behaves the same.
