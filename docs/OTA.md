@@ -67,8 +67,9 @@ safety net.
 * Images are hash-verified but not *signature*-verified: anyone who
   could write to the album bucket or the meta record could offer a
   malicious image. The bucket is private and the API is token-gated;
-  ECDSA image signing is the known upgrade when the threat model
-  grows beyond "family project".
+  ECDSA image signing is the designed upgrade: see "Design: firmware
+  signing" in docs/SECURITY.md, which argues the one scoped
+  exception to the frozen-core rule it needs and its test burden.
 * Battery level is not yet measurable on the current driver board,
   so updates do not yet gate on charge. Publishing while a unit is
   on battery is possible; the download is short and the inactive
