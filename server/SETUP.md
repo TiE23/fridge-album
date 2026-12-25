@@ -173,6 +173,19 @@ Add, for your ALBUM_DOMAIN, from the stack outputs:
 - 1 MX record pointing at the SES inbound endpoint for your region
 - 3 CNAME records for DKIM (names and values are in the outputs)
 
+Recommended, one more TXT record: a DMARC policy for the album
+domain, so nobody can send convincing mail *as* your album address
+(replies to your family come from it). SES signs everything it
+sends for ALBUM_DOMAIN with the DKIM keys above, so a strict policy
+is safe:
+
+```
+_dmarc.album.example.com  TXT  "v=DMARC1; p=reject"
+```
+
+(use your own ALBUM_DOMAIN in place of the example; add
+`; rua=mailto:you@example.com` if you want aggregate reports).
+
 Nothing else at your domain changes: DNS hosting stays at your
 registrar, apex records are untouched, MX and A records are
 independent. SES verifies the identity once the CNAMEs resolve, which
@@ -184,6 +197,37 @@ New SES accounts send from the sandbox: replies only reach verified
 email addresses. Either verify your family addresses in the SES
 console, or request production access (SES > Account dashboard >
 Request production access; free, usually answered within a day).
+
+What production access does and does not change: it lets the album
+reply to any address, but the processor only ever replies to
+senders on your allowlist / people file (everyone else is dropped
+silently), so it does not turn the album into an open relay. It
+does put your AWS account's sending reputation behind the album's
+replies, so keep the allowlist to people you know. Staying in the
+sandbox and verifying a handful of family addresses is a perfectly
+good permanent choice.
+
+Who counts as a sender: mail claiming an allowlisted address must
+pass SPF or DKIM aligned with that address's domain (SES checks;
+the processor reads its verdict). Mainstream providers (Gmail,
+iCloud, Outlook, most company mail) always pass. A family member
+sending from a self-run domain with neither SPF nor DKIM set up
+will be ignored until that domain publishes one of them. See
+docs/SECURITY.md.
+
+## Keeping the secrets secret
+
+- `server/.device-token` is the key the fridges use to reach the
+  sync API. deploy.sh creates it owner-only and never prints it;
+  do not paste it into issues, chats or screenshots. If it leaks,
+  delete the file, redeploy (a new one is generated) and
+  re-provision every unit. Per-unit tokens
+  (`tools/provision.py --per-device-token`) limit a leak to one
+  unit.
+- `server/.env`, `server/households.json` and
+  `tools/wifi.local.env` hold personal data (and Wi-Fi passwords);
+  keep them owner-only (`chmod 600`) on shared machines.
+- Never commit any of them; `.gitignore` already excludes them.
 
 ## 8. Test
 
