@@ -140,3 +140,74 @@ printed as before; the new lines do not contain any of them. Manual
 check for the owner on the next real provisioning run: provision.py
 prints the extra `board: STATE ...` / `board: JOIN ...` lines and
 otherwise behaves the same.
+
+## The recovery page (`tools/recovery/`)
+
+Static HTML/CSS/JS, no build step, no framework, no network calls:
+
+- `protocol.js`: everything about the protocol: line parser
+  (`STATE`, `JOIN`, window markers), payload builders (full setup in
+  the exact shape and key order of `tools/provision.py`; Wi-Fi-only
+  change), recovery-link parsing, the flows (`diagnose`,
+  `changeWifi`, `provision`), the plain-language messages, and a
+  `MockUnit` that implements the firmware's serial state machine.
+  Loaded by the page as a plain script and by the node tests via
+  `require`.
+- `app.js`: wires protocol.js to Web Serial (115200 baud) or to the
+  demo frame, and to the buttons.
+- `index.html`, `style.css`.
+
+What a person sees: Connect, then three buttons.
+
+- See what's wrong: reads the `STATE` line and shows frame ID,
+  software version, whether it is set up, and its Wi-Fi network.
+- Change Wi-Fi: shows the current network, asks for the new name and
+  password, sends `{"op":"wifi",...}`, then waits for the frame's own
+  `JOIN` report. "Done" only on `JOIN ok` for that network. Failure
+  messages differ for wrong password and network not found, and
+  always include the 2.4 GHz hint. Same network and password:
+  "Nothing needed changing ... it is online" (after the `JOIN`).
+- Set up again: full settings. The API endpoint, token and album
+  address come from the recovery link; the person picks their
+  household (if the link names several) and types their Wi-Fi.
+  Without link values the page says to open it from the setup link.
+  The household is a label only: the firmware has no household
+  setting (a unit's household is its MAC listed in
+  `server/households.json`), so the success screen tells the person
+  to pass the frame ID and household to whoever set it up.
+
+Never hangs silently: every wait has a timeout. If the frame does not
+answer (its listening window is over, or it is busy), the page says
+to press EN or replug, offers "Try restarting it from here" (toggles
+the USB chip's reset lines the way esptool does), keeps listening for
+90 s, then gives a plain failure (cable hint included). If the window
+closes between the check and the write, nothing is changed and the
+page says so.
+
+Browsers: if `navigator.serial` is missing (Safari, Firefox, phones),
+the page says to use Google Chrome or Microsoft Edge on Windows or
+Mac, and offers the demo.
+
+Demo mode ("Try the demo") swaps Web Serial for `MockUnit` with
+pretend frames (working, moved house, already running, never set
+up) and pretend networks; it is labelled on screen.
+
+Tests: `node --test tools/recovery/test/protocol.test.js` (headless,
+node 18+). Optional: `node tools/recovery/test/browser_smoke.mjs`
+drives the page in headless Chrome through every demo flow.
+
+## Recovery links
+
+`tools/make_recovery_link.py --page <published page URL> --api ...
+--token ... --album ... --household "Name"` prints a link like
+
+    https://example.github.io/fridge-album/tools/recovery/#api=https%3A%2F%2Fexample.invalid%2Fapi&token=EXAMPLE&album=fridge%40example.invalid&household=Grandma
+
+The values ride in the `#fragment`, which browsers never send to a
+server, so GitHub Pages never sees them; the page reads them and
+removes them from the address bar. Under the threat model in
+docs/SECURITY.md (family photos, convenience first) a link carrying
+the token is acceptable; it is as sensitive as the token itself.
+Prefer a per-device token so one leaked link is revocable alone. The
+script takes values from flags or `FRIDGE_API` / `FRIDGE_TOKEN` /
+`FRIDGE_ALBUM` and never reads the repo's secret files.
