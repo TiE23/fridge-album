@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Fix my Fridge Album</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Fix my Fridge Album</h1>
+    <p class="lead">Plug the frame into this computer with its USB cable, then press <strong>Connect</strong>.</p>
+  </header>
+
+  <div id="demo-banner" class="banner demo" hidden>
+    Demo mode: this is a pretend frame so you can try every button. Nothing real is changed.
+    <label>Pretend frame:
+      <select id="demo-scenario">
+        <option value="healthy">Working frame</option>
+        <option value="moved">Frame in a new house (old Wi-Fi gone)</option>
+        <option value="running">Frame that already finished starting up</option>
+        <option value="blank">Brand-new frame, never set up</option>
+      </select>
+    </label>
+    <span class="hint">Pretend networks: "Example-Home" (password example-pass-1), "Example-NewRouter" and "Example-NewRouter-5G" (password example-pass-2).</span>
+  </div>
+
+  <div id="no-serial" class="banner warn" hidden>
+    This browser cannot talk to the frame. Please open this page in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> on a Windows or Mac computer. (Safari and Firefox cannot do this.)
+    <br><button id="demo-anyway" class="link">Or try the demo without a frame</button>
+  </div>
+
+  <section id="connect-card" class="card">
+    <button id="connect" class="big primary">Connect</button>
+    <button id="demo" class="link">Try the demo (no frame needed)</button>
+    <p class="hint">A box will pop up asking which device to use. Pick the one that appeared when you plugged in the frame (often called "USB Serial" or "CP2102").</p>
+  </section>
+
+  <section id="actions" class="card" hidden>
+    <p class="connected">Connected<span id="unit-line"></span></p>
+    <div class="buttons">
+      <button data-flow="diagnose" class="big">See what's wrong</button>
+      <button data-flow="wifi" class="big primary">Change Wi-Fi</button>
+      <button data-flow="setup" class="big">Set up again</button>
+    </div>
+  </section>
+
+  <section id="status" class="card status" aria-live="polite" hidden></section>
+
+  <section id="reset-help" class="card" hidden>
+    <p class="hint">Can't find the button?</p>
+    <button id="soft-reset">Try restarting it from here</button>
+  </section>
+
+  <section id="wifi-form" class="card" hidden>
+    <h2>Change Wi-Fi</h2>
+    <p>The frame is set to: <strong id="cur-ssid">(checking...)</strong></p>
+    <label>New Wi-Fi name <input id="wifi-ssid" autocomplete="off" spellcheck="false"></label>
+    <label>Wi-Fi password <input id="wifi-pass" type="password" autocomplete="off"></label>
+    <label class="inline"><input type="checkbox" id="wifi-show"> Show password</label>
+    <p class="hint">Use your 2.4 GHz network. If your router shows a name ending in "5G", pick the other one.</p>
+    <button id="wifi-go" class="big primary">Save and connect</button>
+  </section>
+
+  <section id="setup-form" class="card" hidden>
+    <h2>Set up again</h2>
+    <p id="setup-missing" class="warn-text" hidden>To set the frame up from scratch you need the setup link from whoever gave you the frame. Open this page from that link.</p>
+    <div id="setup-fields">
+      <label id="household-row" hidden>Your household <select id="household"></select></label>
+      <label>Wi-Fi name <input id="setup-ssid" autocomplete="off" spellcheck="false"></label>
+      <label>Wi-Fi password <input id="setup-pass" type="password" autocomplete="off"></label>
+      <label class="inline"><input type="checkbox" id="setup-show"> Show password</label>
+      <p class="hint">This replaces all the frame's settings. Your photos are not affected.</p>
+      <button id="setup-go" class="big primary">Set up and connect</button>
+    </div>
+  </section>
+
+  <details class="card">
+    <summary>Details for whoever set this up</summary>
+    <pre id="log"></pre>
+  </details>
+</main>
+<script src="protocol.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

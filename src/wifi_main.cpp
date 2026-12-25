@@ -10,6 +10,8 @@
 // Values are stored in the ESP32's NVS flash and survive reflashing
 // of the app (the NVS partition is not erased by a normal upload).
 // Re-run provisioning any time to change networks or tokens.
+// Recovery additions (STATE line, STATE? query, Wi-Fi-only change,
+// JOIN result line) are documented in docs/RECOVERY.md.
 //
 // Display philosophy: headless units cannot show a serial log, so the
 // panel itself is the debugger. Any failure draws a plain-language
@@ -31,6 +33,7 @@
 #include <vector>
 #include <Update.h>
 #include <esp_ota_ops.h>
+#include <esp_mac.h>
 // SHA-256 is implemented locally (below) - self-contained frozen core.
 #include <GxEPD2_4C.h>
 #include <Fonts/FreeSans9pt7b.h>
@@ -254,8 +257,54 @@ String jsonValue(const String &json, const char *key) {
   return out;
 }
 
+// ---------- recovery reporting (docs/RECOVERY.md) ----------
+// Machine-readable lines for the recovery page and tools. Each is
+// one line: a fixed word, a space, then a flat JSON object.
+//   STATE {"unit":"AA:BB:..","fw":"1.2.4","provisioned":true,"ssid":"..."}
+//   JOIN {"ok":true,"ssid":"...","rssi":-60}
+//   JOIN {"ok":false,"ssid":"...","reason":"wrong_password","code":15}
+// Never carries the Wi-Fi password, the token or the API endpoint.
+
+String jsonEscape(const String &v) {
+  String out;
+  for (int i = 0; i < (int)v.length(); i++) {
+    char c = v[i];
+    if (c == '"' || c == '\\') { out += '\\'; out += c; }
+    else if ((unsigned char)c < 0x20) out += ' ';
+    else out += c;
+  }
+  return out;
+}
+
+// Station MAC from eFuse, so it is right before Wi-Fi is started
+// (same value WiFi.macAddress() shows once the radio is up).
+String unitIdEarly() {
+  uint8_t m[6];
+  esp_read_mac(m, ESP_MAC_WIFI_STA);
+  char buf[18];
+  snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  return String(buf);
+}
+
+void printState() {
+  String cur = prefs.getString("ssid", "");
+  Serial.println(String("STATE {\"unit\":\"") + unitIdEarly() + "\",\"fw\":\"" FW_VERSION "\",\"provisioned\":" +
+                 (cur.length() && prefs.getString("api", "").length() ? "true" : "false") +
+                 ",\"ssid\":\"" + jsonEscape(cur) + "\"}");
+}
+
 // Listen for a provisioning JSON line for `seconds`. Returns true if
 // new values were saved.
+// Accepted lines:
+//   {"ssid":..,"pass":..,"api":..,"token":..,"album":..}  full
+//     provisioning (tools/provision.py; unchanged behavior)
+//   {"op":"wifi","ssid":..,"pass":..}  change Wi-Fi only; api,
+//     token and album are kept. Same SSID+password as stored ->
+//     PROVISION_UNCHANGED and the window closes (no restart).
+//   STATE?  print the STATE line; keeps the window open >= 30 s more
+//     so a person at the recovery page is not racing a 6 s timer.
+// The window ends with PROVISION_SAVED, PROVISION_UNCHANGED or
+// PROVISION_CLOSED, so a tool always knows it is over.
 bool provisionWindow(int seconds) {
   Serial.println("PROVISION_WINDOW");
   unsigned long end = millis() + (unsigned long)seconds * 1000;
@@ -264,9 +313,26 @@ bool provisionWindow(int seconds) {
     while (Serial.available()) {
       char c = Serial.read();
       if (c == '\n') {
-        if (line.startsWith("{")) {
+        line.trim();
+        if (line == "STATE?") {
+          printState();
+          if ((long)(end - millis()) < 30000) end = millis() + 30000;
+        } else if (line.startsWith("{")) {
           String s = jsonValue(line, "ssid");
-          if (s.length()) {
+          bool wifiOnly = jsonValue(line, "op") == "wifi";
+          if (wifiOnly && s.length()) {
+            if (!prefs.getString("api", "").length()) {
+              Serial.println("PROVISION_REJECTED not_provisioned");
+            } else if (s == prefs.getString("ssid", "") && jsonValue(line, "pass") == prefs.getString("pass", "")) {
+              Serial.println("PROVISION_UNCHANGED");
+              return false;
+            } else {
+              prefs.putString("ssid", s);
+              prefs.putString("pass", jsonValue(line, "pass"));
+              Serial.println("PROVISION_SAVED");
+              return true;
+            }
+          } else if (s.length()) {
             prefs.putString("ssid", s);
             prefs.putString("pass", jsonValue(line, "pass"));
             prefs.putString("api", jsonValue(line, "api"));
@@ -274,6 +340,8 @@ bool provisionWindow(int seconds) {
             prefs.putString("album", jsonValue(line, "album"));
             Serial.println("PROVISION_SAVED");
             return true;
+          } else {
+            Serial.println("PROVISION_REJECTED no_ssid");
           }
         }
         line = "";
@@ -283,6 +351,7 @@ bool provisionWindow(int seconds) {
     }
     delay(10);
   }
+  Serial.println("PROVISION_CLOSED");
   return false;
 }
 
@@ -373,7 +442,33 @@ const char *wifiReason() {
   }
 }
 
+// Last station disconnect reason from the Wi-Fi driver (0 = none
+// seen), so a failed join can say "wrong password" vs "not found".
+volatile int lastDisconnectReason = 0;
+bool joinEventsHooked = false;
+
+const char *joinReasonClass(int code, wl_status_t st) {
+  switch (code) {
+    case WIFI_REASON_NO_AP_FOUND: return "network_not_found";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE: return "wrong_password";
+    default: break;
+  }
+  if (st == WL_NO_SSID_AVAIL) return "network_not_found";
+  if (st == WL_CONNECT_FAILED) return "wrong_password";
+  return "unknown";
+}
+
 bool connectWifi() {
+  if (!joinEventsHooked) {
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+      lastDisconnectReason = info.wifi_sta_disconnected.reason;
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    joinEventsHooked = true;
+  }
+  lastDisconnectReason = 0;
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid.c_str(), pass.c_str());
   Serial.print("Joining ");
@@ -385,6 +480,9 @@ bool connectWifi() {
   Serial.println();
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("WIFI_FAILED");
+    int code = lastDisconnectReason;
+    Serial.println(String("JOIN {\"ok\":false,\"ssid\":\"") + jsonEscape(ssid) + "\",\"reason\":\"" +
+                   joinReasonClass(code, WiFi.status()) + "\",\"code\":" + String(code) + "}");
     return false;
   }
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
@@ -392,6 +490,7 @@ bool connectWifi() {
   Serial.print(WiFi.localIP());
   Serial.print(" rssi=");
   Serial.println(WiFi.RSSI());
+  Serial.println(String("JOIN {\"ok\":true,\"ssid\":\"") + jsonEscape(ssid) + "\",\"rssi\":" + String(WiFi.RSSI()) + "}");
   return true;
 }
 
@@ -1066,6 +1165,7 @@ void setup() {
   Serial.println("Fridge Album: wifi sync");
   prefs.begin("fridge", false);
   loadConfig();
+  printState();
 
   if (ssid.length() == 0) {
     drawStatus("Not set up yet",

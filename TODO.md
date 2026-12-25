@@ -95,6 +95,9 @@ large images; see git history if it is still outstanding.)
 
 ## Recovery tool for remote family units (idea, 2026-12-25)
 
+First build on branch agb-recovery-tool (mock- and build-verified,
+not yet on hardware): see docs/RECOVERY.md and RECOVERY-AGB.md.
+
 A frame shipped to a far-away family member that breaks should
 not have to come back in the mail. Build a recovery tool a
 non-technical person can run themselves:
