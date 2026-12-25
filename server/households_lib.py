@@ -174,6 +174,11 @@ def validate(data, total=DEFAULT_TOTAL):
                         warnings.append(f"{where}: slots {s} exceeds the group pool of {total}; clamped to {total}")
                     explicit_sum += max(0, min(s, total))
             members = h.get("members") or []
+            if not isinstance(members, list):
+                errors.append(f"{where}: members must be a list")
+                members = []
+            if not isinstance(h.get("units") or [], list):
+                errors.append(f"{where}: units must be a list of unit ids (MAC addresses)")
             if not members:
                 warnings.append(f"{where}: no members yet")
             for m in members:
@@ -188,7 +193,8 @@ def validate(data, total=DEFAULT_TOTAL):
                     errors.append(f"group {gname}: {email} is in both {seen_emails[email]} and {hname}; "
                                   "one person can only be in one household per group")
                 seen_emails[email] = hname
-            for u in h.get("units") or []:
+            units = h.get("units") or []
+            for u in units if isinstance(units, list) else []:
                 mac = str(u).strip().lower()
                 if mac in unit_owner:
                     errors.append(f"unit {u} is assigned to both {unit_owner[mac]} and {where}; "

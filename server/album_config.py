@@ -24,6 +24,7 @@ Scopes:
 """
 
 import re
+from datetime import date
 
 # ---------------------------------------------------------------- spec
 # type: int | float | bool | enum | time (HH:MM) | date (YYYY-MM-DD) | str
@@ -196,6 +197,15 @@ _TRUE = {"on", "true", "yes", "1"}
 _FALSE = {"off", "false", "no", "0"}
 
 
+def _real_date(raw: str) -> bool:
+    """True when raw (YYYY-MM-DD) is an actual calendar date."""
+    try:
+        date.fromisoformat(raw)
+        return True
+    except ValueError:
+        return False
+
+
 def defaults() -> dict:
     return {k: v["default"] for k, v in SPEC.items()}
 
@@ -234,7 +244,7 @@ def parse_value(key: str, raw: str):
         elif t == "date":
             if raw == "":
                 value = ""
-            elif re.match(r"^\d{4}-\d{2}-\d{2}$", raw):
+            elif re.match(r"^\d{4}-\d{2}-\d{2}$", raw) and _real_date(raw):
                 value = raw
             else:
                 return None, f"{key} must be a date like 2026-12-25 (or 'reset' to clear)."

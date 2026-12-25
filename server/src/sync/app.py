@@ -183,6 +183,8 @@ def handler(event, context):
             payload = json.loads(event.get("body") or "{}")
         except Exception:
             return {"statusCode": 400, "body": "bad json"}
+        if not isinstance(payload, dict):
+            return {"statusCode": 400, "body": "check-in body must be a JSON object"}
         rec = device_record(device_id)
         rec.update({
             "device": device_id,
