@@ -93,6 +93,52 @@ discipline plus USB recovery are the real safety net. (The
 downloader itself also needs its transfer loop hardened for
 large images; see git history if it is still outstanding.)
 
+## Recovery tool for remote family units (idea, 2026-12-25)
+
+A frame shipped to a far-away family member that breaks should
+not have to come back in the mail. Build a recovery tool a
+non-technical person can run themselves:
+
+- Windows and Mac, zero prerequisites: no Python, no drivers,
+  no dev tools. A basic normal person's computer.
+- Downloadable from GitHub.
+- Plug the frame in over USB, enter a few basic values, and
+  everything gets reset correctly without causing new issues.
+
+Most likely failure by far: the household Wi-Fi changed (new
+router or password) and the unit simply cannot get online.
+Then: lost or wrong provisioning, a wedging config state, and
+last a wedged firmware (interrupted OTA, boot loop).
+
+Recovery ladder, least destructive first: talk to the unit over
+serial and diagnose; re-provision only; reflash the current
+stable firmware and re-provision; full erase and start over.
+Plain-language buttons ("Fix Wi-Fi", "Reinstall", "Start over").
+
+Front-runner shape: a browser tool. Chrome/Edge on Windows and
+Mac have Web Serial, and ESP Web Tools already proves flashing
+an ESP32 from a web page with no install. Static page on GitHub
+Pages + esptool-js + the existing serial provisioning protocol.
+Honest limit: Safari/Firefox have no Web Serial, so the page
+must detect and ask for Chrome or Edge. A single-file native
+binary per OS is plan B (unsigned binaries trip Gatekeeper /
+SmartScreen warnings, which scare exactly the target users).
+
+Values: the person types only their Wi-Fi name/password and
+picks their household. The owner generates a per-household
+recovery link carrying the deployment values (endpoint, token),
+so nobody has to know or type them. Per-device tokens make that
+link safer (one unit's token, revocable alone).
+
+Paired item: a break-it tool that purposefully puts a
+sacrificial unit into each failure state (wrong Wi-Fi password,
+wiped provisioning, wedging config override, corrupted inactive
+slot, wrong endpoint/token), so every recovery path is tested
+against real breakage. Deliverable is a verified matrix:
+breakage x recovery step. Design notes live with the project
+docs (DESIGN-recovery-tool.md in Muse's workspace until this
+gets built).
+
 ## SES production access
 
 AWS SES sending is in sandbox mode: reply emails only deliver to
