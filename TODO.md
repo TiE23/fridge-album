@@ -142,8 +142,12 @@ gets built).
 ## SES production access
 
 AWS SES sending is in sandbox mode: reply emails only deliver to
-verified addresses. Before family units go live, request
-production access (or verify each family address individually).
+verified addresses. Production access was requested 2026-12-25
+(Kyle submitted it from the console); awaiting AWS review, with
+the decision coming by email. Until it lands, individual family
+addresses can be verified one by one: kurt.geib@gmail.com was
+created 2026-12-25 and is pending his click on the AWS
+verification email.
 
 ## Small cleanups
 
