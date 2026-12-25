@@ -13,10 +13,14 @@ x-device-token header and its unit id (MAC address) in x-device-id.
                         devices/<unit-id>.json (overrides preserved)
 
 Anything else, or a bad token, gets a 401/404.
+
+Unit ids must look like a MAC address (any case; stored lowercase)
+or be absent. Anything else gets a 400 before any storage access.
 """
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -53,6 +57,16 @@ def table():
     if _ddb is None:
         _ddb = boto3.resource("dynamodb").Table(TABLE)
     return _ddb
+
+
+# A MAC as the firmware sends it (WiFi.macAddress(): "44:1D:64:8C:11:4C"),
+# matched after the strip().lower() the handler has always applied.
+DEVICE_ID_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+
+def valid_device_id(device_id: str) -> bool:
+    """Empty is valid (no id: shared album manifest, as always)."""
+    return device_id == "" or bool(DEVICE_ID_RE.match(device_id))
 
 
 def device_record(device_id: str) -> dict:
@@ -129,7 +143,9 @@ def handler(event, context):
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     if not DEVICE_TOKEN or headers.get("x-device-token") != DEVICE_TOKEN:
         return {"statusCode": 401, "body": "bad device token"}
-    device_id = headers.get("x-device-id", "").strip().lower()
+    device_id = (headers.get("x-device-id") or "").strip().lower()
+    if not valid_device_id(device_id):
+        return {"statusCode": 400, "body": "bad x-device-id"}
     path = event.get("rawPath", "")
     method = (event.get("requestContext", {}).get("http", {}) or {}).get("method", "")
 

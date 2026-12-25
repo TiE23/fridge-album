@@ -15,7 +15,9 @@ the AWS account, not the confidentiality of the photos.
 - **API access:** every sync request carries a device token
   header; the API rejects anything without it. One token is
   shared by all units. The unit id is its MAC address, which is
-  not a secret (it is printed on status screens).
+  not a secret (it is printed on status screens). The sync API
+  rejects any x-device-id that is not a MAC address with a 400
+  before it is used in a storage key.
 - **Email commands:** the processor only acts on mail from
   allowlisted sender addresses, and only admins can run the
   destructive commands (clear, config set, orientation). Mail
