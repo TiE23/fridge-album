@@ -586,8 +586,62 @@ def manifest_key(group: str) -> str:
     return f"{group_prefix(group)}manifest.json"
 
 
-def make_collage(items: list[dict]) -> bytes | None:
-    """Numbered contact sheet of the album previews, for `ls` replies."""
+THUMB_W, THUMB_H = 200, 150
+SHEET_COLS = 4
+LEGEND_H = 48            # header band explaining the marks
+LABEL_H = 28             # dark bar across the top of each thumbnail
+OWN_GREEN = (0, 200, 70)  # saturated; survives JPEG q80 next to black/white
+
+
+def _font(size: int):
+    """Pillow's bundled font at `size` (Pillow >= 10.1, no font files
+    needed in Lambda); older Pillow falls back to the fixed bitmap font."""
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _norm_email(e) -> str:
+    return (e or "").strip().lower()
+
+
+def _fit(d, text: str, font, width: int) -> str:
+    """`text`, cut with '...' so it fits in `width` pixels."""
+    if d.textlength(text, font=font) <= width:
+        return text
+    while text and d.textlength(text + "...", font=font) > width:
+        text = text[:-1]
+    return (text.rstrip() + "...") if text else ""
+
+
+def _label_thumb(t, it: dict, own: bool) -> None:
+    d = ImageDraw.Draw(t)
+    num_f, name_f = _font(18), _font(14)
+    d.rectangle([0, 0, THUMB_W - 1, LABEL_H - 1], fill=(0, 0, 0))
+    num = f"#{it['id']}"
+    nw = int(d.textlength(num, font=num_f))
+    # Number badge: number centred in a pill; own photos get a bold green ring.
+    bx0, by0, bx1, by1 = 2, 2, 2 + nw + 18, LABEL_H - 3
+    if own:
+        d.rounded_rectangle([bx0, by0, bx1, by1], radius=(by1 - by0) // 2,
+                            outline=OWN_GREEN, width=3)
+    d.text((bx0 + 9, by0 + 2), num, fill=(255, 255, 255), font=num_f)
+    uploader = (it.get("uploader") or "").strip()
+    if uploader:
+        name = display_name(uploader)
+        x = bx1 + 6
+        name = _fit(d, name, name_f, THUMB_W - x - 4)
+        if name:
+            d.text((x, 6), name, fill=(220, 220, 220), font=name_f)
+
+
+def make_collage(items: list[dict], requester: str = "", group: str = "") -> bytes | None:
+    """Contact sheet of the album previews, for `ls` replies: each
+    thumbnail is labelled '#<id> <who added it>', the requester's own
+    photos get a green ring round the number, and a header band says
+    what the marks mean. Admins are not special: green = you added it."""
+    me = _norm_email(requester)
     thumbs = []
     for it in items:
         try:
@@ -595,18 +649,25 @@ def make_collage(items: list[dict]) -> bytes | None:
             t = Image.open(io.BytesIO(obj["Body"].read())).convert("RGB")
         except Exception:
             continue
-        t = t.resize((200, 150), Image.LANCZOS)
-        d = ImageDraw.Draw(t)
-        d.rectangle([0, 0, 34, 20], fill=(0, 0, 0))
-        d.text((4, 4), str(it["id"]), fill=(255, 255, 255))
+        t = t.resize((THUMB_W, THUMB_H), Image.LANCZOS)
+        own = bool(me) and _norm_email(it.get("uploader")) == me
+        _label_thumb(t, it, own)
         thumbs.append(t)
     if not thumbs:
         return None
-    cols = 4
+    cols = SHEET_COLS
     rows = (len(thumbs) + cols - 1) // cols
-    sheet = Image.new("RGB", (cols * 200, rows * 150), (255, 255, 255))
+    width = cols * THUMB_W
+    sheet = Image.new("RGB", (width, LEGEND_H + rows * THUMB_H), (255, 255, 255))
+    d = ImageDraw.Draw(sheet)
+    title = f"Fridge Album - {group}" if group else "Fridge Album"
+    d.text((8, 4), _fit(d, title, _font(16), width - 16), fill=(0, 0, 0), font=_font(16))
+    d.rounded_rectangle([8, 25, 46, 44], radius=9, outline=OWN_GREEN, width=3)
+    legend = ("Green ring = photos you added.   "
+              "Each picture shows its number and who added it.")
+    d.text((54, 27), _fit(d, legend, _font(14), width - 62), fill=(40, 40, 40), font=_font(14))
     for i, t in enumerate(thumbs):
-        sheet.paste(t, ((i % cols) * 200, (i // cols) * 150))
+        sheet.paste(t, ((i % cols) * THUMB_W, LEGEND_H + (i // cols) * THUMB_H))
     out = io.BytesIO()
     sheet.save(out, "JPEG", quality=80)
     return out.getvalue()
@@ -934,7 +995,9 @@ automatically.
 
 COMMANDS (subject or first body line)
   ls (or list)
-    list the album, with a preview collage
+    list the album, with a preview picture:
+    each photo's number and who added it,
+    green ring = photos you added
   rm 3, 5 (or remove, delete)
     remove photos (your household's;
     admins: any household's)
@@ -1374,7 +1437,7 @@ def handle_command(cmd: str, ids: list[int], rest: str, sender: str, route: dict
         send_reply(sender, "Fridge Album: approved", f"Approved and live: {done or 'nothing pending with those ids'}")
         return
     if cmd == "ls":
-        collage = make_collage(items)
+        collage = make_collage(items, sender, group)
         label = f" ({group})" if group else ""
         send_reply(sender, f"Fridge Album{label}: {len(items)} photos", listing_text(items, group), collage)
         return
