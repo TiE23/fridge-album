@@ -18,7 +18,14 @@ the AWS account, not the confidentiality of the photos.
   not a secret (it is printed on status screens).
 - **Email commands:** the processor only acts on mail from
   allowlisted sender addresses, and only admins can run the
-  destructive commands (clear, config set, orientation).
+  destructive commands (clear, config set, orientation). Mail
+  claiming an allowlisted address must also pass SPF or DKIM
+  aligned with that address's domain, per SES's own
+  Authentication-Results header (DMARC-style: either is enough,
+  so forwarded mail with an intact DKIM signature still works).
+  Mail failing both is dropped silently (no reply, which would
+  only backscatter to the forged address). Mail with no SES
+  verdict at all is handled as before and logged.
 - **Firmware updates:** images are SHA-256 verified against the
   manifest before applying, written only to the inactive slot,
   and must pass a boot health check before being marked valid.
@@ -43,10 +50,11 @@ the AWS account, not the confidentiality of the photos.
    controls the hash, so it does not stop a malicious image.
    The real fix is a signature the unit checks against a public
    key baked into the firmware.
-4. **Email commands trust the From address.** SES stamps
-   SPF/DKIM verdicts on inbound mail; the processor does not
-   check them, so its allowlist is only as strong as SES's
-   default handling of forged senders.
+4. **Email commands trust the From address** - closed on the
+   afp-security-hardening branch: the processor now checks SES's
+   SPF/DKIM verdicts (see Email commands above). Residual: a
+   sender domain with no SPF and no DKIM at all can never pass,
+   so its mail is refused once SES stamps a verdict.
 
 ## Upgrade path, cheapest first
 

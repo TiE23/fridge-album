@@ -1576,6 +1576,68 @@ def body_captions(body_text: str, count: int) -> list[str]:
     return out
 
 
+# --------------------------------------------------- sender authentication
+# SES stamps an Authentication-Results header (authserv-id
+# "amazonses.com") on inbound mail. A message only counts as coming
+# from its From address when SPF or DKIM passes *aligned* with the
+# From domain (the DMARC rule: either one is enough, so forwarded
+# mail that breaks SPF but keeps a valid DKIM signature still
+# works). Only SES's own header is trusted - a sender can put any
+# Authentication-Results header they like into their message, but
+# SES prepends its verdict above them, so the first amazonses.com
+# header is SES's. No SES header at all = no verdict available:
+# behave exactly as before (From trusted) and log it.
+
+SES_AUTHSERV = "amazonses.com"
+
+
+def _domain_aligned(a: str, b: str) -> bool:
+    """Relaxed alignment: equal, or one a subdomain of the other."""
+    a, b = a.strip().lower().rstrip("."), b.strip().lower().rstrip(".")
+    if not a or not b:
+        return False
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def _ar_value(clause: str, prop: str) -> str:
+    m = re.search(r"\b" + re.escape(prop) + r"=([^\s;()]+)", clause, re.I)
+    v = m.group(1).strip("\"'") if m else ""
+    return v.rsplit("@", 1)[-1]  # header.i / smtp.mailfrom may carry a local part
+
+
+def sender_auth_verdict(msg, sender: str) -> str:
+    """'pass', 'fail', or 'missing' for the claimed sender address."""
+    headers = [str(h) for h in (msg.get_all("Authentication-Results") or [])]
+    ses = next((h for h in headers if h.split(";", 1)[0].strip().lower() == SES_AUTHSERV), None)
+    if ses is None:
+        return "missing"
+    from_domain = sender.rsplit("@", 1)[-1] if "@" in sender else ""
+    # Group segments into results: SES writes the SPF properties as
+    # separate segments ("spf=pass (...) client-ip=..; envelope-from=..;
+    # helo=..;"), so property segments belong to the method before them.
+    results = []
+    for seg in ses.split(";")[1:]:
+        seg = re.sub(r"\([^)]*\)", " ", seg).strip()  # drop RFC 8601 comments
+        m = re.match(r"(spf|dkim|dmarc)\s*=\s*(\w+)", seg, re.I)
+        if m:
+            results.append([m.group(1).lower(), m.group(2).lower(), seg])
+        elif results and seg:
+            results[-1][2] += " " + seg
+    for method, result, text in results:
+        if result != "pass":
+            continue
+        if method == "spf":
+            # RFC 8601 spells it smtp.mailfrom=, SES envelope-from=
+            dom = _ar_value(text, "smtp.mailfrom") or _ar_value(text, "envelope-from")
+        elif method == "dkim":
+            dom = _ar_value(text, "header.d") or _ar_value(text, "header.i")
+        else:
+            dom = _ar_value(text, "header.from")
+        if _domain_aligned(dom, from_domain):
+            return "pass"
+    return "fail"
+
+
 def handler(event, context):
     if isinstance(event, dict) and event.get("fridge_daily"):
         return {"ok": True, "daily": daily_job()}
@@ -1586,6 +1648,15 @@ def handler(event, context):
         sender = (msg.get("From", "").split("<")[-1].rstrip(">").strip() or msg.get("From", "")).lower()
         cfg = get_config()
         allowed = is_allowed(sender)
+        if allowed:
+            verdict = sender_auth_verdict(msg, sender)
+            if verdict == "missing":
+                print(f"no SES Authentication-Results on mail from {sender}; trusting From as before")
+            elif verdict == "fail":
+                # Not replying: the reply would go to the forged
+                # address (backscatter). Treated as unauthenticated.
+                print(f"dropping mail claiming {sender}: SPF and DKIM both fail alignment")
+                continue
         is_guest = not allowed and guest_access_open(cfg)
         gate_on = bool(ALLOWED) or load_households() is not None
         if gate_on and not allowed and not is_guest:
